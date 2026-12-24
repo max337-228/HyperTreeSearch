@@ -1,6 +1,0 @@
-torch
-geoopt
-sentence-transformers
-gradio
-matplotlib
-scikit-learn
