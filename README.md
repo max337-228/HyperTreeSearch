@@ -3,7 +3,7 @@
 **HyperTreeSearch** is a lightweight Python SDK and local search engine that compresses vector embeddings for hierarchical documentation, codebases, and knowledge trees by **24x–96x** using non-Euclidean geometry (Poincaré Ball model).
 
 ## Why Hyperbolic Geometry?
-Standard RAG systems store embeddings in flat Euclidean space (\(\mathbb{R}^{384}\) or \(\mathbb{R}^{1536}\)), consuming gigabytes of RAM. However, codebases, Markdown docs, and product catalogs are **trees**. Because volume in hyperbolic space grows exponentially with radius, projecting embeddings into a low-dimensional Poincaré Ball (\(\mathbb{B}^d_c\)) preserves tree structure without distortion.
+Standard RAG systems store embeddings in flat Euclidean space $(\(\mathbb{R}^{384}\)$ or $\(\mathbb{R}^{1536}\))$, consuming gigabytes of RAM. However, codebases, Markdown docs, and product catalogs are **trees**. Because volume in hyperbolic space grows exponentially with radius, projecting embeddings into a low-dimensional Poincaré Ball $(\(\mathbb{B}^d_c\))$ preserves tree structure without distortion.
 
 ## Benchmark Results (377-node Python AST hierarchy)
 Compressing 384D `all-MiniLM-L6-v2` embeddings down to **8D** (**48x RAM reduction**):
