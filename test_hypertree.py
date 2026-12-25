@@ -4,7 +4,8 @@ import sys
 import torch
 
 # Добавляем корень проекта в sys.path для корректного импорта
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 
 from hypertree import HyperTreeSearch
 from hypertree_sdk import HyperbolicRAG
