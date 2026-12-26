@@ -1,12 +1,9 @@
-# 🌌 HyperTreeSearch
 
-[![License: MIT](https://shields.io)](https://opensource.org)
-[![Demo](https://shields.io)](https://github.io)
-[![Upstream](https://shields.io)](https://github.com)
 
 **Supervised Hierarchical Projection** for compressing RAG vector indexes into the Poincaré Ball ($\mathbb{B}_{c}^{d}$), achieving **48x embedding matrix compression** while preserving tree structure.
 
-* 🌐 **Interactive Geometry Demo:** [max337-228.github.io/HyperTreeSearch/](https://github.io)
+* 🌐 **Interactive Geometry Demo:** [max337-228.github.io/HyperTreeSearch](https://max337-228.github.io/HyperTreeSearch/)
+
 * 🔧 **Upstream Contribution:** `geoopt` Pull Request #336
 * 📄 **License:** MIT
 
