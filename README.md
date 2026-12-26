@@ -1,4 +1,4 @@
-
+# 🌌 HyperTreeSearch
 
 **Supervised Hierarchical Projection** for compressing RAG vector indexes into the Poincaré Ball ($\mathbb{B}_{c}^{d}$), achieving **48x embedding matrix compression** while preserving tree structure.
 
