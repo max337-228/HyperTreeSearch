@@ -6,7 +6,7 @@
 
 **Supervised Hierarchical Projection** for compressing RAG vector indexes into the Poincaré Ball ($\mathbb{B}_{c}^{d}$), achieving **48x embedding matrix compression** while preserving tree structure.
 
-* 🌐 **Interactive Geometry Demo:** [max337-228.github.io/HyperTreeSearch](https://github.io)
+* 🌐 **Interactive Geometry Demo:** [max337-228.github.io/HyperTreeSearch/](https://github.io)
 * 🔧 **Upstream Contribution:** `geoopt` Pull Request #336
 * 📄 **License:** MIT
 
