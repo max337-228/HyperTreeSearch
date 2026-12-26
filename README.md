@@ -5,13 +5,21 @@
 ## Why Hyperbolic Geometry?
 Standard RAG systems store embeddings in flat Euclidean space $(\(\mathbb{R}^{384}\)$ or $\(\mathbb{R}^{1536}\))$, consuming gigabytes of RAM. However, codebases, Markdown docs, and product catalogs are **trees**. Because volume in hyperbolic space grows exponentially with radius, projecting embeddings into a low-dimensional Poincaré Ball $(\(\mathbb{B}^d_c\))$ preserves tree structure without distortion.
 
-## Benchmark Results (377-node Python AST hierarchy)
-Compressing 384D `all-MiniLM-L6-v2` embeddings down to **8D** (**48x RAM reduction**):
+## Benchmark Results (Zero-Leakage 80/20 Train/Test, 10 seeds, $D=8$)
 
-| Method | Vector Dim | Compression | Tree Recall@3 |
-| :--- | :---: | :---: | :---: |
-| Euclidean PCA | 8D | 48x | 0.032 |
-| **Poincaré Ball (`HyperTreeSearch`)** | **8D** | **48x** | **0.857** *(learned \(c=0.700\))* |
+Comparing **Poincaré Ball projection** against **Unsupervised PCA** and a **Supervised Euclidean MLP** (identical architecture & Cross-Entropy loss) on unseen tree edges (`Test Recall@3`):
+
+| Dataset Topology | Nodes | PCA (8D) | Supervised Euclidean MLP (8D) | **Poincaré Ball (8D, Ours)** | Wilcoxon p-value |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Real Code AST (`geoopt`) | 57 | 0.028 ± 0.037 | 0.122 ± 0.055 | **0.486 ± 0.067** | `p = 0.0020` |
+| Shallow Wide Tree (`r=5, h=3`) | 156 | 0.015 ± 0.013 | 0.110 ± 0.038 | **0.291 ± 0.065** | `p = 0.0020` |
+| Balanced Tree (`r=3, h=5`) | 364 | 0.004 ± 0.004 | 0.055 ± 0.021 | **0.106 ± 0.023** | `p = 0.0020` |
+| Complex Hierarchy (`r=4, h=4`) | 341 | 0.010 ± 0.007 | 0.053 ± 0.028 | **0.138 ± 0.042** | `p = 0.0020` |
+| Deep Binary Tree (`r=2, h=8`) | 511 | 0.005 ± 0.005 | 0.056 ± 0.020 | **0.079 ± 0.018** | `p = 0.0840` |
+
+### Scale & Latency Profiling (100,000 documents)
+- **Embedding Matrix RAM:** `146.5 MB` (384D) $\rightarrow$ **`3.1 MB`** (8D) (**47.3x reduction**)
+- **Search Latency (CPU):** `13.67 ms` (384D) $\rightarrow$ **`5.30 ms`** (8D) (**2.6x faster**)
 
 ## ⚙️ How to Choose Target Dimension ($D$) & Compression Math
 

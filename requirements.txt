@@ -1,4 +1,4 @@
-torch
+torch>=2.1.0,<2.9.0
 geoopt
 sentence-transformers
 gradio
