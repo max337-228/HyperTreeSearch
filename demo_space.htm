@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HyperTreeSearch — Why Hyperbolic Space Has More Room</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: #f8fafc;
+    color: #0f172a;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px 16px;
+  }
+  .top-bar {
+    width: 100%;
+    max-width: 980px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .header { flex: 1; }
+  .header h1 { font-size: 22px; font-weight: 700; margin-bottom: 6px; }
+  .header p { font-size: 14px; color: #475569; line-height: 1.45; }
+
+  .lang-switch {
+    display: flex;
+    background: #e2e8f0;
+    border-radius: 10px;
+    padding: 3px;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .lang-btn {
+    padding: 6px 12px;
+    border: none;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    background: transparent;
+    color: #475569;
+    transition: 0.15s;
+  }
+  .lang-btn.active {
+    background: #ffffff;
+    color: #4f46e5;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.1);
+  }
+
+  /* Toolbar */
+  .toolbar {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 14px;
+    padding: 14px 22px;
+    max-width: 980px;
+    width: 100%;
+    margin-bottom: 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  }
+  .slider-group { flex: 1; min-width: 280px; }
+  .slider-label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+  input[type=range] {
+    width: 100%;
+    accent-color: #4f46e5;
+    cursor: pointer;
+    height: 6px;
+  }
+  .ticks {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #64748b;
+    margin-top: 4px;
+  }
+  .ruler-box {
+    background: #eef2ff;
+    border: 1px solid #c7d2fe;
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: 13px;
+    min-width: 325px;
+  }
+  .ruler-title { font-weight: 700; color: #3730a3; margin-bottom: 4px; font-size: 12px; }
+  .ruler-vals { display: flex; justify-content: space-between; gap: 12px; }
+
+  /* Two comparison cards */
+  .compare-grid {
+    display: flex;
+    gap: 20px;
+    max-width: 980px;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .card {
+    flex: 1;
+    min-width: 420px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+  }
+  .card-header {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+  .card-title { font-size: 16px; font-weight: 700; }
+  .status-pill {
+    font-size: 12px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+  }
+  .pill-bad { background: #fee2e2; color: #b91c1c; }
+  .pill-good { background: #dcfce7; color: #15803d; }
+
+  canvas {
+    background: #f8fafc;
+    border-radius: 12px;
+    border: 1px solid #e2e8f0;
+    cursor: crosshair;
+  }
+  .card-footer {
+    margin-top: 12px;
+    font-size: 13px;
+    color: #475569;
+    text-align: center;
+    line-height: 1.45;
+  }
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+  <div class="header">
+    <h1 id="mainTitle">🔬 Interactive Demo: Why Hyperbolic Space Has More Room</h1>
+    <p id="mainSub">Move the tree depth slider and hover near the boundary — see how the <b>same 8 dimensions</b> behave in flat Euclidean space vs. the Poincaré Ball.</p>
+  </div>
+  <div class="lang-switch">
+    <button class="lang-btn active" id="btnEN" onclick="setLang('EN')">EN</button>
+    <button class="lang-btn" id="btnRU" onclick="setLang('RU')">RU</button>
+  </div>
+</div>
+
+<div class="toolbar">
+  <div class="slider-group">
+    <div class="slider-label">
+      <span><span id="lblDepthPrefix">📂 Folder Tree Depth:</span> <span id="depthVal" style="color:#4f46e5;">3 levels</span></span>
+      <span><span id="lblLeavesPrefix">Outer ring nodes:</span> <b id="leafCount">27</b></span>
+    </div>
+    <input type="range" id="depthSlider" min="1" max="5" value="3" step="1">
+    <div class="ticks" id="ticksRow">
+      <span>1 (3 nodes)</span>
+      <span>2 (9 nodes)</span>
+      <span>3 (27 nodes)</span>
+      <span>4 (81 nodes)</span>
+      <span>5 (243 nodes!)</span>
+    </div>
+  </div>
+
+  <div class="ruler-box">
+    <div class="ruler-title" id="rulerTitle">📏 Space Ruler (hover cursor over a disk)</div>
+    <div class="ruler-vals">
+      <span><span id="lblEuc">Euclidean:</span> <b id="eucDist">0.00</b></span>
+      <span><span id="lblHyp">Poincaré:</span> <b id="hypDist" style="color:#4f46e5;">0.00</b></span>
+      <span><span id="lblGain">Room gain:</span> <b id="gainRatio" style="color:#15803d;">1.0x</b></span>
+    </div>
+  </div>
+</div>
+
+<div class="compare-grid">
+  <div class="card">
+    <div class="card-header">
+      <div class="card-title" id="eucCardTitle">1. Standard Flat Space (Euclidean)</div>
+      <div id="eucStatus" class="status-pill pill-good">Fits for now</div>
+    </div>
+    <canvas id="eucCanvas" width="420" height="420"></canvas>
+    <div class="card-footer" id="eucDesc">
+      Circumference grows <b>linearly</b>. As folder depth increases, outer files overlap and collide — semantic search confuses branches.
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div class="card-title" id="hypCardTitle">2. Our Space (Poincaré Ball)</div>
+      <div id="hypStatus" class="status-pill pill-good">Plenty of room</div>
+    </div>
+    <canvas id="hypCanvas" width="420" height="420"></canvas>
+    <div class="card-footer" id="hypDesc">
+      Each concentric ring represents an <b>equal geodesic step</b>. Near the boundary, volume expands <b>exponentially</b> — hundreds of branches fit cleanly.
+    </div>
+  </div>
+</div>
+
+<script>
+const TEXT = {
+  EN: {
+    mainTitle: '🔬 Interactive Demo: Why Hyperbolic Space Has More Room',
+    mainSub: 'Move the tree depth slider and hover near the boundary — see how the <b>same 8 dimensions</b> behave in flat Euclidean space vs. the Poincaré Ball.',
+    lblDepthPrefix: '📂 Folder Tree Depth:',
+    lblLeavesPrefix: 'Outer ring nodes:',
+    ticks: ['1 (3 nodes)', '2 (9 nodes)', '3 (27 nodes)', '4 (81 nodes)', '5 (243 nodes!)'],
+    rulerTitle: '📏 Space Ruler (hover cursor over a disk)',
+    lblEuc: 'Euclidean:',
+    lblHyp: 'Poincaré:',
+    lblGain: 'Room gain:',
+    eucCardTitle: '1. Standard Flat Space (Euclidean)',
+    eucDesc: 'Circumference grows <b>linearly</b>. As folder depth increases, outer files overlap and collide — semantic search confuses branches.',
+    hypCardTitle: '2. Our Space (Poincaré Ball)',
+    hypDesc: 'Each concentric ring represents an <b>equal geodesic step</b>. Near the boundary, volume expands <b>exponentially</b> — hundreds of branches fit cleanly.',
+    levelWord: (d) => `${d} ${d === 1 ? 'level' : 'levels'}`,
+    eucBad: (n) => `❌ Collisions! (${n} nodes overlap)`,
+    eucOk: '✅ Fits for now',
+    hypOk: (n) => `✅ All ${n} nodes separated`
+  },
+  RU: {
+    mainTitle: '🔬 Наглядный эксперимент: Почему в нашем пространстве больше места?',
+    mainSub: 'Двигайте ползунок вложенности папок и наведите курсор к краю круга — сравните, как ведут себя <b>одинаковые 8 чисел</b> в обычном пространстве и в шаре Пуанкаре.',
+    lblDepthPrefix: '📂 Глубина дерева папок:',
+    lblLeavesPrefix: 'Файлов на внешнем круге:',
+    ticks: ['1 (3 файла)', '2 (9 файлов)', '3 (27 файлов)', '4 (81 файл)', '5 (243 файла!)'],
+    rulerTitle: '📏 Измеритель пространства (наведите мышь на круг)',
+    lblEuc: 'Обычное:',
+    lblHyp: 'Наше (Пуанкаре):',
+    lblGain: 'Выигрыш места:',
+    eucCardTitle: '1. Обычное плоское пространство',
+    eucDesc: 'Длина окружности растёт <b>линейно</b>. Когда папок становится много, файлы на краю начинают наезжать друг на друга — ИИ путает разделы.',
+    hypCardTitle: '2. Наше пространство (Шар Пуанкаре)',
+    hypDesc: 'Каждое кольцо от центра равно <b>одинаковому шагу расстояния</b>. У границы пространство растягивается <b>экспоненциально</b> — помещаются сотни веток.',
+    levelWord: (d) => `${d} ${d === 1 ? 'уровень' : (d < 5 ? 'уровня' : 'уровней')}`,
+    eucBad: (n) => `❌ Коллизии! (${n} файлов слиплись)`,
+    eucOk: '✅ Пока помещается',
+    hypOk: (n) => `✅ Все ${n} файлов разделены`
+  }
+};
+
+let lang = 'EN';
+const eucCanvas = document.getElementById('eucCanvas');
+const hypCanvas = document.getElementById('hypCanvas');
+const eCtx = eucCanvas.getContext('2d');
+const hCtx = hypCanvas.getContext('2d');
+
+const W = 420, H = 420, CX = 210, CY = 210, R = 185;
+let maxDepth = 3;
+let hoverNormR = 0.0;
+
+function setLang(newLang) {
+  lang = newLang;
+  document.getElementById('btnEN').classList.toggle('active', lang === 'EN');
+  document.getElementById('btnRU').classList.toggle('active', lang === 'RU');
+
+  const t = TEXT[lang];
+  document.getElementById('mainTitle').textContent = t.mainTitle;
+  document.getElementById('mainSub').innerHTML = t.mainSub;
+  document.getElementById('lblDepthPrefix').textContent = t.lblDepthPrefix;
+  document.getElementById('lblLeavesPrefix').textContent = t.lblLeavesPrefix;
+  document.getElementById('rulerTitle').textContent = t.rulerTitle;
+  document.getElementById('lblEuc').textContent = t.lblEuc;
+  document.getElementById('lblHyp').textContent = t.lblHyp;
+  document.getElementById('lblGain').textContent = t.lblGain;
+  document.getElementById('eucCardTitle').textContent = t.eucCardTitle;
+  document.getElementById('eucDesc').innerHTML = t.eucDesc;
+  document.getElementById('hypCardTitle').textContent = t.hypCardTitle;
+  document.getElementById('hypDesc').innerHTML = t.hypDesc;
+
+  const tickSpans = document.getElementById('ticksRow').children;
+  for (let i = 0; i < 5; i++) tickSpans[i].textContent = t.ticks[i];
+
+  renderAll();
+}
+
+const depthSlider = document.getElementById('depthSlider');
+depthSlider.oninput = (e) => {
+  maxDepth = parseInt(e.target.value);
+  renderAll();
+};
+
+function handleMouseMove(e, canvas) {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left - CX;
+  const my = e.clientY - rect.top - CY;
+  const r = Math.sqrt(mx * mx + my * my) / R;
+  hoverNormR = Math.min(0.985, Math.max(0, r));
+  updateRuler();
+  renderAll();
+}
+
+eucCanvas.addEventListener('mousemove', (e) => handleMouseMove(e, eucCanvas));
+hypCanvas.addEventListener('mousemove', (e) => handleMouseMove(e, hypCanvas));
+eucCanvas.addEventListener('mouseleave', () => { hoverNormR = 0; updateRuler(); renderAll(); });
+hypCanvas.addEventListener('mouseleave', () => { hoverNormR = 0; updateRuler(); renderAll(); });
+
+function updateRuler() {
+  const dEuc = hoverNormR;
+  const dHyp = hoverNormR > 0 ? 2 * Math.atanh(hoverNormR) : 0;
+  const circumferenceGain = hoverNormR > 0.05 ? (Math.sinh(dHyp) / dEuc) : 1.0;
+
+  document.getElementById('eucDist').textContent = dEuc.toFixed(2);
+  document.getElementById('hypDist').textContent = dHyp.toFixed(2);
+  document.getElementById('gainRatio').textContent = circumferenceGain.toFixed(1) + 'x';
+}
+
+const eucRings = [0.20, 0.40, 0.60, 0.80, 0.96];
+const hypRings = [0.46, 0.74, 0.88, 0.945, 0.98];
+
+function drawSpace(ctx, isHyperbolic) {
+  ctx.clearRect(0, 0, W, H);
+  const rings = isHyperbolic ? hypRings : eucRings;
+
+  ctx.beginPath();
+  ctx.arc(CX, CY, R, 0, Math.PI * 2);
+  ctx.strokeStyle = isHyperbolic ? '#4f46e5' : '#94a3b8';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  for (let d = 0; d < maxDepth; d++) {
+    ctx.beginPath();
+    ctx.arc(CX, CY, R * rings[d], 0, Math.PI * 2);
+    ctx.strokeStyle = isHyperbolic ? 'rgba(99, 102, 241, 0.22)' : 'rgba(148, 163, 184, 0.35)';
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  if (hoverNormR > 0.02) {
+    ctx.beginPath();
+    ctx.arc(CX, CY, R * hoverNormR, 0, Math.PI * 2);
+    ctx.strokeStyle = isHyperbolic ? '#4f46e5' : '#64748b';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  const branch = 3;
+  let levels = [[{ x: CX, y: CY }]];
+
+  for (let d = 1; d <= maxDepth; d++) {
+    const prevLevel = levels[d - 1];
+    const currLevel = [];
+    const rad = R * rings[d - 1];
+    const totalNodes = Math.pow(branch, d);
+
+    for (let i = 0; i < totalNodes; i++) {
+      const parentIdx = Math.floor(i / branch);
+      const parent = prevLevel[parentIdx];
+      const angle = (i + 0.5) * (2 * Math.PI / totalNodes) - Math.PI / 2;
+      const nx = CX + rad * Math.cos(angle);
+      const ny = CY + rad * Math.sin(angle);
+
+      ctx.beginPath();
+      ctx.moveTo(parent.x, parent.y);
+      ctx.lineTo(nx, ny);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = maxDepth >= 4 ? 0.7 : 1.2;
+      ctx.stroke();
+
+      currLevel.push({ x: nx, y: ny });
+    }
+    levels.push(currLevel);
+  }
+
+  const outerNodes = levels[maxDepth];
+  const outerRad = R * rings[maxDepth - 1];
+  const arcStep = (2 * Math.PI * outerRad) / outerNodes.length;
+  const isCrowded = !isHyperbolic && arcStep < 11;
+
+  levels.forEach((lvl, d) => {
+    const dotSize = d === 0 ? 7 : (maxDepth >= 4 && d === maxDepth ? 3.5 : 5);
+    lvl.forEach(pt => {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, dotSize, 0, Math.PI * 2);
+      if (d === 0) {
+        ctx.fillStyle = '#f59e0b';
+      } else if (d === maxDepth && isCrowded) {
+        ctx.fillStyle = '#ef4444';
+      } else {
+        ctx.fillStyle = isHyperbolic ? '#4f46e5' : '#3b82f6';
+      }
+      ctx.fill();
+    });
+  });
+
+  if (isCrowded) {
+    ctx.beginPath();
+    ctx.arc(CX, CY, outerRad, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+  }
+
+  return isCrowded;
+}
+
+function renderAll() {
+  const t = TEXT[lang];
+  const leaves = Math.pow(3, maxDepth);
+  document.getElementById('depthVal').textContent = t.levelWord(maxDepth);
+  document.getElementById('leafCount').textContent = leaves;
+
+  const eucCrowded = drawSpace(eCtx, false);
+  drawSpace(hCtx, true);
+
+  const eucPill = document.getElementById('eucStatus');
+  const hypPill = document.getElementById('hypStatus');
+
+  if (eucCrowded) {
+    eucPill.textContent = t.eucBad(leaves);
+    eucPill.className = 'status-pill pill-bad';
+  } else {
+    eucPill.textContent = t.eucOk;
+    eucPill.className = 'status-pill pill-good';
+  }
+
+  hypPill.textContent = t.hypOk(leaves);
+  hypPill.className = 'status-pill pill-good';
+}
+
+setLang('EN');
+</script>
+</body>
+</html>
