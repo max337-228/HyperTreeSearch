@@ -1,53 +1,87 @@
-# 🌌 HyperTreeSearch — Hyperbolic Vector Index for Hierarchical RAG (48x Compression)
+# 🌌 HyperTreeSearch
 
-**HyperTreeSearch** is a lightweight Python SDK and local search engine that compresses vector embeddings for hierarchical documentation, codebases, and knowledge trees by **24x–96x** using non-Euclidean geometry (Poincaré Ball model).
+[![License: MIT](https://shields.io)](https://opensource.org)
+[![Demo](https://shields.io)](https://github.io)
+[![Upstream](https://shields.io)](https://github.com)
 
-## Why Hyperbolic Geometry?
-Standard RAG systems store embeddings in flat Euclidean space $(\(\mathbb{R}^{384}\)$ or $\(\mathbb{R}^{1536}\))$, consuming gigabytes of RAM. However, codebases, Markdown docs, and product catalogs are **trees**. Because volume in hyperbolic space grows exponentially with radius, projecting embeddings into a low-dimensional Poincaré Ball $(\(\mathbb{B}^d_c\))$ preserves tree structure without distortion.
+**Supervised Hierarchical Projection** for compressing RAG vector indexes into the Poincaré Ball ($\mathbb{B}_{c}^{d}$), achieving **48x embedding matrix compression** while preserving tree structure.
 
-## Benchmark Results (Zero-Leakage 80/20 Train/Test, 10 seeds, $D=8$)
+* 🌐 **Interactive Geometry Demo:** [max337-228.github.io/HyperTreeSearch](https://github.io)
+* 🔧 **Upstream Contribution:** `geoopt` Pull Request #336
+* 📄 **License:** MIT
 
-Comparing **Poincaré Ball projection** against **Unsupervised PCA** and a **Supervised Euclidean MLP** (identical architecture & Cross-Entropy loss) on unseen tree edges (`Test Recall@3`):
+---
 
-| Dataset Topology | Nodes | PCA (8D) | Supervised Euclidean MLP (8D) | **Poincaré Ball (8D, Ours)** | Wilcoxon p-value |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| Real Code AST (`geoopt`) | 57 | 0.028 ± 0.037 | 0.122 ± 0.055 | **0.486 ± 0.067** | `p = 0.0020` |
-| Shallow Wide Tree (`r=5, h=3`) | 156 | 0.015 ± 0.013 | 0.110 ± 0.038 | **0.291 ± 0.065** | `p = 0.0020` |
-| Balanced Tree (`r=3, h=5`) | 364 | 0.004 ± 0.004 | 0.055 ± 0.021 | **0.106 ± 0.023** | `p = 0.0020` |
-| Complex Hierarchy (`r=4, h=4`) | 341 | 0.010 ± 0.007 | 0.053 ± 0.028 | **0.138 ± 0.042** | `p = 0.0020` |
-| Deep Binary Tree (`r=2, h=8`) | 511 | 0.005 ± 0.005 | 0.056 ± 0.020 | **0.079 ± 0.018** | `p = 0.0840` |
+## 1. Overview & Motivation
 
-### Scale & Latency Profiling (100,000 documents)
-- **Embedding Matrix RAM:** `146.5 MB` (384D) $\rightarrow$ **`3.1 MB`** (8D) (**47.3x reduction**)
-- **Search Latency (CPU):** `13.67 ms` (384D) $\rightarrow$ **`5.30 ms`** (8D) (**2.6x faster**)
+Standard RAG systems store dense embeddings ($\mathbb{R}^{384}–\mathbb{R}^{1536}$) in flat Euclidean space, consuming large amounts of RAM. However, codebases, Markdown docs, and vulnerability taxonomies naturally form trees.
 
-## ⚙️ How to Choose Target Dimension ($D$) & Compression Math
+In hyperbolic space, circumference and volume grow exponentially with radius—allowing deep hierarchies to fit cleanly into low dimensions ($D = 8$) where Euclidean space suffers severe leaf collisions.
 
-### Why does `8D` give `48x` compression while `12D` gives `32x`?
-The base text encoder (`MiniLM`) outputs dense Euclidean vectors of size **$D_{\text{in}} = 384$** (`float32`). The compression ratio is directly determined by the target Poincaré ball dimension $D_{\text{out}}$:
+### Key Characteristics
+* **Drop-in Middleware:** Wraps around any pretrained text encoder (MiniLM, OpenAI, GigaChat, etc.) without retraining the base model.
+* **Multi-Source Parsers:** Builds trees from directories, Markdown headers (`#`–`####`), Python AST (`module -> class -> function`), and standard CSV/JSON tables (`id`, `parent_id`, `title`, `text`).
+* **Production SDK:** Supports binary index serialization (`.htree`), LLM context formatting, and Function Calling / Tool JSON schemas.
 
-$$\text{Compression Ratio} = \frac{D_{\text{in}}}{D_{\text{out}}}$$
+---
 
-* **$D = 4$:** $384 / 4 = \mathbf{96\times}$ memory reduction
-* **$D = 8$:** $384 / 8 = \mathbf{48\times}$ memory reduction *(recommended default)*
-* **$D = 12$:** $384 / 12 = \mathbf{32\times}$ memory reduction
-* **$D = 16$:** $384 / 16 = \mathbf{24\times}$ memory reduction
+## 2. Mathematical Formulation
 
-*(Note: When paired with larger encoders like OpenAI `1536D`, projecting to `8D` yields **$192\times$** compression).*
+Given a base text embedding $e_i \in \mathbb{R}^{384}$, an MLP encoder maps it to a tangent vector $h_i \in T_0\mathbb{B}^d_c$ with isotropic norm clipping ($\lVert h_i \rVert_2 \le R_{\max} = 4.0$) for `float32` numerical stability near the boundary.
 
-### Guidelines for Choosing $D$
-1. **$D = 4$ (Extreme Edge / Mobile):** Best when RAM is strictly limited and preserving high-level folder/category hierarchy is more important than fine-grained text nuances.
-2. **$D = 8\text{–}12$ (Balanced Production RAG):** Optimal sweet spot. Provides enough degrees of freedom to preserve **both** deep tree structures and subtle semantic differences between sibling documents without hitting `float32` boundary precision limits ($\|x\| \to 1$).
-3. **$D = 16\text{–}32$ (Large & Complex Graphs):** Recommended for massive repositories ($10,000+$ nodes) or DAG-like documentation with heavy cross-linking.
+The exponential map projects $h_i into the Poincaré ball with learnable curvature c > 0$:
 
-## Quickstart (3 lines of code for AI Developers)
+$$\exp_{0}^{c}(h_{i}) = \tanh\left(\sqrt{c}\|h_{i}\|\right)\frac{h_{i}}{\sqrt{c}\|h_{i}\|}$$
 
-```python
-from hypertree_sdk import HyperbolicRAG
+Geodesic distance between two points $u, v \in \mathbb{B}^d_c$:
 
-rag = HyperbolicRAG(dim=8)
-rag.ingest_folder("./docs")  # Automatically parses folders, Markdown headers (#, ##), and Python AST
-rag.save("index.htree")
+$$d_{\mathbb{B}}(u,v) = \frac{1}{\sqrt{c}}\,\mathrm{arcosh}\left(1 + 2c\frac{\|u-v\|^{2}}{(1 - c\|u\|^{2})(1 - c\|v\|^{2})}\right)$$
 
-# Instant retrieval for LLM / AI Agents:
-context = rag.get_context("How does Poincaré exponential map work?", top_k=3)
+---
+
+## 3. Experimental Validation
+
+To isolate the impact of non-Euclidean geometry, the Poincaré Ball model was tested against unsupervised PCA and a supervised Euclidean MLP sharing the exact same architecture and Cross-Entropy objective.
+
+Evaluation measured **Test Recall@3** strictly on hidden edges (**Zero-Leakage 80/20 split** across **10 random seeds**, $D = 8$) using the paired Wilcoxon test:
+
+| Dataset / Topology | Nodes | Poincaré Ball ($D=8$) | Supervised Euclidean MLP | $p$-value | Notes |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Python Code AST (`geoopt`)** | 57 | **0.486 ± 0.067** | 0.122 ± 0.055 | `0.0020` | ~4x improvement on code hierarchy |
+| **Wide Shallow Tree** ($r=5, h=3$) | 156 | **0.291 ± 0.065** | 0.110 ± 0.038 | `0.0020` | Strongest gains on broad branching |
+| **Balanced & Complex Hierarchies** | 341–364 | **0.106–0.138** | 0.053–0.055 | `0.0020` | ~2x improvement over Euclidean |
+| **Deep Narrow Binary Tree** ($r=2, h=8$) | 511 | **0.079 ± 0.018** | 0.056 ± 0.020 | `0.0840` | Positive trend on narrow trees |
+| **MITRE CWE v5.1 Security Graph** | 957 | **0.175 ± 0.023** | 0.162 ± 0.018 | `0.3750` | Rich text cues already aid baseline (PCA: `0.109`) |
+
+---
+
+## 4. Choosing Dimension $D$ & System Profiling
+
+Compression scales as $D_{\text{in}} / D_{\text{out}}$ (e.g., $384 / 8 = \mathbf{48\times}$). Setting $D = 8$ offers the optimal Pareto trade-off between memory savings and `float32` boundary stability ($\|z\| < 1/\sqrt{c}$):
+
+* **At 10,000 chunks:** Vector matrix RAM drops from **14.6 MB** (384D) to **0.3 MB** (8D); CPU search latency improves from **0.97 ms** to **0.86 ms**.
+* **At 100,000 chunks:** Vector matrix RAM drops from **146.5 MB** to **3.1 MB** (**47.3x** reduction); CPU exact search accelerates **2.6x** (from **13.67 ms** down to **5.30 ms**).
+
+---
+
+## 5. Quickstart
+
+Install dependencies (`pip install -r requirements.txt`) and launch the bilingual (RU / EN) Gradio playground via `python app.py`, or integrate the SDK directly:
+
+    from hypertree_sdk import HyperbolicRAG
+
+    rag = HyperbolicRAG(dim=8)
+    rag.ingest_folder("./docs")        # or rag.ingest_table("cwe_dataset.csv")
+    rag.save("knowledge.htree")
+
+    context = rag.get_context("Poincare exponential map", top_k=3)
+
+---
+
+## 6. Repository Layout
+
+* `hypertree.py` & `hypertree_sdk.py` — Core Poincaré projector, AST/Markdown/CSV parsers, and LLM context/tool helpers.
+* `app.py` — Bilingual (RU / EN) Gradio playground comparing 384D baseline vs. 8D Poincaré retrieval.
+* `scientific_benchmark.py` & `cwe_security_benchmark.py` — Reproducible statistical evaluation scripts.
+* `test_hypertree.py` — Automated `pytest` CI suite.
+* `index.html` — Interactive geometry visualization for GitHub Pages.
