@@ -75,9 +75,9 @@ class HyperbolicRAG:
         self.model_name = model_name
         self.dim = dim
 
-    def ingest_folder(self, folder_path: str, epochs: int = 300) -> Dict:
+    def ingest_folder(self, folder_path: str, link_imports: bool = True, epochs: int = 300) -> Dict:
         t0 = time.perf_counter()
-        stats = self.engine.index_folder(folder_path, epochs=epochs)
+        stats = self.engine.index_folder(folder_path, link_imports=link_imports, epochs=epochs)
         stats["build_time_sec"] = round(time.perf_counter() - t0, 2)
         return stats
 
