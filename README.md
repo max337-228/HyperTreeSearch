@@ -60,6 +60,11 @@ Compression scales as $D_{\text{in}} / D_{\text{out}}$ (e.g., $384 / 8 = \mathbf
 * **At 100,000 chunks:** Vector matrix RAM drops from **146.5 MB** to **3.1 MB** (**47.3x** reduction); CPU exact search accelerates **2.6x** (from **13.67 ms** down to **5.30 ms**).
 
 ---
+## 4.1. Real-World Integration & v0.2.0 Updates
+
+* **Drop-in Replacement in LocalGPT ([max337-228/localGPT](https://github.com/max337-228/localGPT)):** Replaced the heavy `LanceDB` / `PyMuPDF` ephemeral index in `rag_system/ask_folder.py` with an 8D Poincaré `.htree` index. Tested on the full `localGPT` codebase (**2,098 nodes**, **92 cross-folder AST imports**): raw embedding matrix dropped from **3,147.0 KB to 65.56 KB (48x)** with **9.87 MB** peak Python object memory (`tracemalloc`).
+* **Cross-Folder Dependency Retrieval (`Cross-Folder Recall@50`):** Evaluated on 53 cross-directory Python AST imports in `geoopt` across 10 random seeds (`D = 8`). Linking `import` / `from ... import` edges in `v0.2.0` increased top-50 candidate recall from **88.9% ± 8.0%** (tree-only `v0.1.0`) to **100.0% ± 0.0%** ($p = 0.0039$, Wilcoxon test).
+* **Full Overhead Accounting (345-node AST tree):** While the 8D vector matrix occupies **10.78 KB** (vs. 517.5 KB in 384D), the complete serialized `.htree` archive including MLP projector weights and text metadata takes **250.3 KB** on disk.
 
 ## 5. Quickstart
 
