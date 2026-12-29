@@ -100,8 +100,11 @@ def load_code_graph(target: Path):
                     for n in ast.walk(t):
                         if isinstance(n, ast.Import):
                             imps.extend(a.name.split(".")[-1] for a in n.names)
-                        elif isinstance(n, ast.ImportFrom) and n.module:
-                            imps.append(n.module.split(".")[-1])
+                        elif isinstance(n, ast.ImportFrom):
+                            if n.module:
+                                imps.append(n.module.split(".")[-1])
+                            imps.extend(a.name.split(".")[-1] for a in n.names)
+
                     pending_imports.append((fid, list(set(imps))))
                 except SyntaxError:
                     pass

@@ -136,8 +136,11 @@ class HyperTreeSearch:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     imports.append(alias.name.split(".")[-1])
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                imports.append(node.module.split(".")[-1])
+            elif isinstance(node, ast.ImportFrom):
+                if node.module:
+                    imports.append(node.module.split(".")[-1])
+                for alias in node.names:
+                    imports.append(alias.name.split(".")[-1])
 
         for item in tree.body:
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
