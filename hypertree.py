@@ -16,40 +16,28 @@ from sklearn.decomposition import PCA
 import torch
 import torch.nn as nn
 
-# Встроенная база знаний для мгновенного демо без указания папок
 BUILTIN_IT_TREE = [
     ("Python", None, "Язык программирования Python и его экосистема библиотек"),
     ("DataScience", "Python", "Анализ данных, статистика, научные вычисления и ИИ"),
     ("TabularData", "DataScience", "Работа с таблицами, матрицами и многомерными массивами"),
     ("numpy", "TabularData", "Быстрые многомерные массивы и линейная алгебра в Python"),
     ("pandas", "TabularData", "Анализ табличных данных, CSV, Excel и временных рядов"),
-    ("polars", "TabularData", "Сверхбыстрые датафреймы на Rust для больших объёмов данных"),
-    ("Visualization", "DataScience", "Построение графиков, диаграмм и визуализация данных"),
-    ("matplotlib", "Visualization", "Базовая библиотека для научных 2D графиков и диаграмм"),
-    ("plotly", "Visualization", "Интерактивные веб-графики и аналитические дашборды"),
     ("DeepLearning", "DataScience", "Глубокое обучение, нейросети, тензоры и градиентный спуск"),
     ("pytorch", "DeepLearning", "Фреймворк нейронных сетей с динамическим графом и GPU"),
     ("geoopt", "DeepLearning", "Риманова оптимизация и нейросети на шаре Пуанкаре"),
-    ("transformers", "DeepLearning", "Языковые модели LLM и обработка естественного языка NLP"),
     ("WebBackend", "Python", "Разработка серверов, REST API и сетевых приложений"),
-    ("WebFrameworks", "WebBackend", "Фреймворки для создания веб-сервисов и микросервисов"),
-    ("fastapi", "WebFrameworks", "Быстрый асинхронный веб-фреймворк для REST API"),
-    ("django", "WebFrameworks", "Полнофункциональный веб-фреймворк с ORM и админкой"),
-    ("HttpClients", "WebBackend", "Отправка HTTP-запросов и асинхронный парсинг"),
-    ("requests", "HttpClients", "Простая синхронная библиотека для HTTP-запросов"),
-    ("httpx", "HttpClients", "Асинхронный HTTP-клиент с поддержкой протокола HTTP/2"),
-    ("DevOps", "Python", "Автоматизация, тестирование кода и управление контейнерами"),
-    ("Testing", "DevOps", "Модульное тестирование и проверка качества кода"),
+    ("fastapi", "WebBackend", "Быстрый асинхронный веб-фреймворк для REST API"),
+    ("Testing", "Python", "Модульное тестирование и проверка качества кода"),
     ("pytest", "Testing", "Популярный фреймворк для написания юнит-тестов в Python"),
-    ("docker-py", "DevOps", "Управление Docker-контейнерами и образами из Python"),
 ]
 
 class _PoincareProjector(nn.Module):
-    """Проектор из плоского касательного пространства в шар Пуанкаре."""
+    """Проектор из касательного пространства в шар Пуанкаре с Norm Clipping."""
 
-    def __init__(self, in_dim: int, out_dim: int, c: float = 1.0):
+    def __init__(self, in_dim: int, out_dim: int, c: float = 1.0, max_norm: float = 4.0):
         super().__init__()
         self.manifold = geoopt.PoincareBall(c=c, learnable=True)
+        self.max_norm = max_norm
         hidden_dim = max(64, out_dim * 4)
         self.net = nn.Sequential(
             nn.Linear(in_dim, hidden_dim),
@@ -59,11 +47,13 @@ class _PoincareProjector(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        tangent = torch.clamp(self.net(x), -5.0, 5.0)
+        tangent = self.net(x)
+        norms = torch.norm(tangent, p=2, dim=-1, keepdim=True).clamp(min=1e-8)
+        tangent = tangent * torch.clamp(self.max_norm / norms, max=1.0)
         return self.manifold.expmap0(tangent)
 
 class HyperTreeSearch:
-    """Локальный поисковик по иерархическим базам знаний в пространстве Пуанкаре."""
+    """Гиперболический RAG-движок с поддержкой кросс-папочных связей и Coarse-to-Fine поиска."""
 
     def __init__(
         self,
@@ -78,6 +68,7 @@ class HyperTreeSearch:
 
         self.nodes: List[Dict] = []
         self.edges: List[Tuple[int, int]] = []
+        self.cross_edges: List[Tuple[int, int]] = []  # Кросс-папочные связи (импорты)
         self.raw_embs: Optional[torch.Tensor] = None
         self.projector: Optional[_PoincareProjector] = None
         self.index_vectors: Optional[torch.Tensor] = None
@@ -132,16 +123,25 @@ class HyperTreeSearch:
                 curr_lines.append(line)
         flush_section()
 
-    def _parse_python(self, file_path: Path, parent_id: int, base_depth: int):
+    def _parse_python(self, file_path: Path, parent_id: int, base_depth: int) -> List[str]:
+        """Парсит AST файла и возвращает список импортируемых модулей для кросс-папочных связей."""
         content = file_path.read_text(encoding="utf-8", errors="ignore")
+        imports = []
         try:
             tree = ast.parse(content)
         except SyntaxError:
-            return
+            return imports
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imports.append(alias.name.split(".")[-1])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.append(node.module.split(".")[-1])
 
         for item in tree.body:
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                doc = ast.get_docstring(item) or "Функция без описания"
+                doc = ast.get_docstring(item) or "Function"
                 node_id = self._add_node(
                     title=f"{file_path.name} :: def {item.name}()",
                     text=f"Python function {item.name} in {file_path.name}: {doc[:600]}",
@@ -151,7 +151,7 @@ class HyperTreeSearch:
                 )
                 self.edges.append((parent_id, node_id))
             elif isinstance(item, ast.ClassDef):
-                doc = ast.get_docstring(item) or "Класс без описания"
+                doc = ast.get_docstring(item) or "Class"
                 class_id = self._add_node(
                     title=f"{file_path.name} :: class {item.name}",
                     text=f"Python class {item.name} in {file_path.name}: {doc[:600]}",
@@ -160,24 +160,14 @@ class HyperTreeSearch:
                     depth=base_depth + 1,
                 )
                 self.edges.append((parent_id, class_id))
-                for sub in item.body:
-                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        sub_doc = ast.get_docstring(sub) or "Метод класса"
-                        m_id = self._add_node(
-                            title=f"{item.name}.{sub.name}()",
-                            text=f"Method {sub.name} of class {item.name}: {sub_doc[:500]}",
-                            path=str(file_path),
-                            node_type="py_method",
-                            depth=base_depth + 2,
-                        )
-                        self.edges.append((class_id, m_id))
 
-    def index_builtin_demo(self, epochs: int = 350) -> Dict:
-        """Загружает встроенное дерево IT-библиотек Python для быстрого демо."""
+        return list(set(imports))
+
+    def index_builtin_demo(self, epochs: int = 300) -> Dict:
         self.nodes.clear()
         self.edges.clear()
-        name_to_id = {}
-        depths = {}
+        self.cross_edges.clear()
+        name_to_id, depths = {}, {}
 
         for name, parent, desc in BUILTIN_IT_TREE:
             d = 0 if parent is None else depths[parent] + 1
@@ -195,17 +185,20 @@ class HyperTreeSearch:
 
         return self._fit_embeddings(epochs=epochs)
 
-    def index_folder(self, folder_path: str, epochs: int = 350) -> Dict:
-        """Индексирует любую папку с кодом (.py) и документацией (.md, .txt)."""
+    def index_folder(self, folder_path: str, link_imports: bool = True, epochs: int = 300) -> Dict:
+        """Индексирует папку, строит дерево и связывает кросс-папочные импорты AST."""
         root = Path(folder_path).resolve()
         if not root.exists():
             raise FileNotFoundError(f"Папка не найдена: {root}")
 
         self.nodes.clear()
         self.edges.clear()
+        self.cross_edges.clear()
         path_to_id = {}
+        module_stem_to_id = {}
+        pending_imports: List[Tuple[int, List[str]]] = []
 
-        root_id = self._add_node(f"{root.name}/", f"Корневая папка {root.name}", str(root), "folder", 0)
+        root_id = self._add_node(f"{root.name}/", f"Root folder {root.name}", str(root), "folder", 0)
         path_to_id[root] = root_id
         ignore_dirs = {".git", ".venv", "venv", "__pycache__", "node_modules", ".idea", ".vscode"}
 
@@ -217,7 +210,7 @@ class HyperTreeSearch:
 
             for d in dirs:
                 d_p = curr_p / d
-                d_id = self._add_node(f"{d}/", f"Раздел / Папка: {d}", str(d_p), "folder", curr_depth + 1)
+                d_id = self._add_node(f"{d}/", f"Directory {d}", str(d_p), "folder", curr_depth + 1)
                 path_to_id[d_p] = d_id
                 self.edges.append((parent_id, d_id))
 
@@ -226,19 +219,32 @@ class HyperTreeSearch:
                 ext = f_p.suffix.lower()
                 if ext in {".md", ".txt", ".py", ".rst", ".json"}:
                     content = f_p.read_text(encoding="utf-8", errors="ignore")[:800]
-                    f_id = self._add_node(f, f"Файл {f}: {content}", str(f_p), "file", curr_depth + 1)
+                    f_id = self._add_node(f, f"File {f}: {content}", str(f_p), "file", curr_depth + 1)
                     self.edges.append((parent_id, f_id))
                     if ext == ".md":
                         self._parse_markdown(f_p, f_id, curr_depth + 1)
                     elif ext == ".py":
-                        self._parse_python(f_p, f_id, curr_depth + 1)
+                        module_stem_to_id[f_p.stem] = f_id
+                        imps = self._parse_python(f_p, f_id, curr_depth + 1)
+                        if imps:
+                            pending_imports.append((f_id, imps))
+
+        # Добавляем кросс-папочные рёбра по импортам (превращаем дерево в DAG)
+        if link_imports:
+            for src_id, imp_names in pending_imports:
+                for mod_name in imp_names:
+                    if mod_name in module_stem_to_id:
+                        dst_id = module_stem_to_id[mod_name]
+                        if dst_id != src_id:
+                            self.edges.append((src_id, dst_id))
+                            self.cross_edges.append((src_id, dst_id))
 
         if len(self.nodes) < 2:
-            raise ValueError("В папке слишком мало файлов (.md, .py, .txt) для построения дерева.")
+            raise ValueError("Слишком мало файлов (.md, .py, .txt) для индексации.")
 
         return self._fit_embeddings(epochs=epochs)
 
-    def _fit_embeddings(self, epochs: int = 350) -> Dict:
+    def _fit_embeddings(self, epochs: int = 300) -> Dict:
         texts = [n["text"] for n in self.nodes]
         self.raw_embs = self.encoder.encode(texts, convert_to_tensor=True).clone().detach()
         in_dim = self.raw_embs.shape[1]
@@ -281,6 +287,7 @@ class HyperTreeSearch:
         return {
             "nodes": len(self.nodes),
             "edges": len(self.edges),
+            "cross_folder_edges": len(self.cross_edges),
             "raw_kb": round(self.raw_size_kb, 2),
             "comp_kb": round(self.compressed_size_kb, 2),
             "ratio": round(in_dim / self.target_dim, 1),
@@ -288,39 +295,8 @@ class HyperTreeSearch:
         }
 
     @torch.no_grad()
-    def evaluate_vs_pca(self) -> Dict:
-        """Сравнивает качество сохранения дерева: Шар Пуанкаре vs Евклидов PCA."""
-        if self.raw_embs is None or self.index_vectors is None or len(self.nodes) <= self.target_dim:
-            return {"pca_recall": 0.0, "poincare_recall": 0.0}
-
-        adj = {i: set() for i in range(len(self.nodes))}
-        for u, v in self.edges:
-            adj[u].add(v)
-            adj[v].add(u)
-
-        pca_embs = PCA(n_components=self.target_dim).fit_transform(self.raw_embs.cpu().numpy())
-        pca_dist = np.linalg.norm(pca_embs[:, None, :] - pca_embs[None, :, :], axis=-1)
-        hyp_dist = self.projector.manifold.dist(
-            self.index_vectors.unsqueeze(1), self.index_vectors.unsqueeze(0)
-        ).cpu().numpy()
-
-        pca_rec, hyp_rec = [], []
-        for i, neighbors in adj.items():
-            if not neighbors:
-                continue
-            k = min(3, len(neighbors))
-            pca_top = set(np.argsort(pca_dist[i])[1 : k + 1])
-            hyp_top = set(np.argsort(hyp_dist[i])[1 : k + 1])
-            pca_rec.append(len(neighbors & pca_top) / k)
-            hyp_rec.append(len(neighbors & hyp_top) / k)
-
-        return {
-            "pca_recall": round(float(np.mean(pca_rec)), 3),
-            "poincare_recall": round(float(np.mean(hyp_rec)), 3),
-        }
-
-    @torch.no_grad()
-    def search(self, query: str, top_k: int = 5) -> List[Dict]:
+    def search(self, query: str, top_k: int = 5, rerank: bool = True, shortlist_k: int = 50) -> List[Dict]:
+        """Двухэтапный поиск: быстрый отбор Top-50 в 8D Пуанкаре + точный реранкинг."""
         if self.index_vectors is None:
             return []
         q_emb = self.encoder.encode([query], convert_to_tensor=True).clone().detach()
@@ -328,13 +304,25 @@ class HyperTreeSearch:
         dists = self.projector.manifold.dist(q_hyp, self.index_vectors).squeeze(0).cpu().numpy()
 
         q_words = set(re.findall(r"\w{3,}", query.lower()))
-        scores = []
+        coarse_scores = []
         for idx, d in enumerate(dists):
             title_words = set(re.findall(r"\w{3,}", self.nodes[idx]["title"].lower()))
             overlap = len(q_words & title_words)
-            scores.append(float(d) - 0.25 * overlap)
+            coarse_scores.append(float(d) - 0.25 * overlap)
 
-        best_idx = np.argsort(scores)[:top_k]
+        candidates = np.argsort(coarse_scores)[: min(shortlist_k, len(self.nodes))]
+
+        # Если включён реранкинг и доступны полные векторы — уточняем порядок в Топ-50
+        if rerank and self.raw_embs is not None and len(candidates) > 1:
+            cand_raw = self.raw_embs[candidates]
+            cand_norm = cand_raw / cand_raw.norm(dim=1, keepdim=True).clamp(min=1e-8)
+            q_norm = q_emb / q_emb.norm(dim=1, keepdim=True).clamp(min=1e-8)
+            cos_sim = torch.mm(q_norm, cand_norm.T).squeeze(0).cpu().numpy()
+            reranked_order = np.argsort(-cos_sim)
+            best_idx = [candidates[i] for i in reranked_order[:top_k]]
+        else:
+            best_idx = candidates[:top_k]
+
         return [
             {
                 "title": self.nodes[i]["title"],

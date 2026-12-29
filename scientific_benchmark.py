@@ -1,9 +1,13 @@
 import ast
+import io
 import os
 from pathlib import Path
+import tempfile
 import time
 import tracemalloc
+import urllib.request
 import warnings
+import zipfile
 
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
 os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "true"
@@ -18,59 +22,61 @@ from sklearn.decomposition import PCA
 import torch
 import torch.nn as nn
 
-# 1. МОДЕЛИ С ЧЕСТНЫМ КОНТРОЛЕМ И NORM CLIPPING
+GEOOPT_ZIP_URL = "https://github.com"
+
+def ensure_public_geoopt(work_dir: Path) -> Path:
+    """Автоматически скачивает публичный репозиторий geoopt для 100% воспроизводимости."""
+    local_override = Path("D:/geoopt/geoopt")
+    if local_override.exists():
+        return local_override
+
+    cached_dir = work_dir / "geoopt-master" / "geoopt"
+    if cached_dir.exists():
+        return cached_dir
+
+    print("Скачиваем публичный репозиторий geoopt для воспроизведения бенчмарка...")
+    req = urllib.request.urlopen(GEOOPT_ZIP_URL, timeout=30)
+    with zipfile.ZipFile(io.BytesIO(req.read())) as zf:
+        zf.extractall(work_dir)
+    return cached_dir
+
 class EuclideanMLPProjector(nn.Module):
     def __init__(self, in_dim: int, out_dim: int):
         super().__init__()
-        hidden_dim = max(64, out_dim * 4)
-        self.net = nn.Sequential(
-            nn.Linear(in_dim, hidden_dim),
-            nn.LayerNorm(hidden_dim),
-            nn.GELU(),
-            nn.Linear(hidden_dim, out_dim),
-        )
+        h = max(64, out_dim * 4)
+        self.net = nn.Sequential(nn.Linear(in_dim, h), nn.LayerNorm(h), nn.GELU(), nn.Linear(h, out_dim))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x):
         return self.net(x)
 
-    def dist(self, u: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
+    def dist(self, u, v):
         return torch.norm(u - v, p=2, dim=-1)
-
 
 class PoincareMLPProjector(nn.Module):
     def __init__(self, in_dim: int, out_dim: int, c: float = 1.0, max_norm: float = 4.0):
         super().__init__()
         self.manifold = geoopt.PoincareBall(c=c, learnable=True)
         self.max_norm = max_norm
-        hidden_dim = max(64, out_dim * 4)
-        self.net = nn.Sequential(
-            nn.Linear(in_dim, hidden_dim),
-            nn.LayerNorm(hidden_dim),
-            nn.GELU(),
-            nn.Linear(hidden_dim, out_dim),
-        )
+        h = max(64, out_dim * 4)
+        self.net = nn.Sequential(nn.Linear(in_dim, h), nn.LayerNorm(h), nn.GELU(), nn.Linear(h, out_dim))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        tangent = self.net(x)
-        # Изотропное ограничение нормы вектора (Norm Clipping) вместо покомпонентного clamp
-        norms = torch.norm(tangent, p=2, dim=-1, keepdim=True).clamp(min=1e-8)
-        scale = torch.clamp(self.max_norm / norms, max=1.0)
-        tangent = tangent * scale
-        return self.manifold.expmap0(tangent)
+    def forward(self, x):
+        t = self.net(x)
+        norms = torch.norm(t, p=2, dim=-1, keepdim=True).clamp(min=1e-8)
+        t = t * torch.clamp(self.max_norm / norms, max=1.0)
+        return self.manifold.expmap0(t)
 
-    def dist(self, u: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
+    def dist(self, u, v):
         return self.manifold.dist(u, v)
 
+def load_code_graph(target: Path):
+    """Извлекает дерево файлов И кросс-папочные рёбра импортов AST."""
+    nodes, tree_edges, p2i = [], [], {}
+    stem_to_id, pending_imports = {}, []
 
-# 2. ГЕНЕРАТОР 5 РАЗНОРОДНЫХ ИЕРАРХИЧЕСКИХ ДАТАСЕТОВ
-def get_datasets():
-    datasets = {}
-
-    # Датасет 1: Реальный AST-граф кодовой базы geoopt (или текущей папки)
-    target = Path("D:/geoopt/geoopt") if Path("D:/geoopt/geoopt").exists() else Path(".")
-    nodes, edges, p2i = [], [], {}
     p2i[target.resolve()] = 0
     nodes.append(f"Package {target.name}")
+
     for r, dirs, files in os.walk(target.resolve()):
         dirs[:] = [d for d in dirs if d not in {".git", ".venv", "__pycache__", "tests"}]
         rp = Path(r)
@@ -79,47 +85,45 @@ def get_datasets():
             dp = rp / d
             p2i[dp] = len(nodes)
             nodes.append(f"Subpackage {d}")
-            edges.append((pid, p2i[dp]))
+            tree_edges.append((pid, p2i[dp]))
         for f in files:
             if f.endswith(".py"):
                 fp = rp / f
                 txt = fp.read_text(encoding="utf-8", errors="ignore")
                 fid = len(nodes)
                 nodes.append(f"Module {f}: {txt[:300]}")
-                edges.append((pid, fid))
-    datasets["1_Real_Code_AST"] = (nodes, edges)
+                tree_edges.append((pid, fid))
+                stem_to_id[fp.stem] = fid
+                try:
+                    t = ast.parse(txt)
+                    imps = []
+                    for n in ast.walk(t):
+                        if isinstance(n, ast.Import):
+                            imps.extend(a.name.split(".")[-1] for a in n.names)
+                        elif isinstance(n, ast.ImportFrom) and n.module:
+                            imps.append(n.module.split(".")[-1])
+                    pending_imports.append((fid, list(set(imps))))
+                except SyntaxError:
+                    pass
 
-    # Датасеты 2-5: Деревья разной топологии (ветвление r и глубина h) с синтетическими тех. описаниями
-    configs = [
-        ("2_Shallow_Wide_Tree(r=5,h=3)", 5, 3),
-        ("3_Balanced_Tree(r=3,h=5)", 3, 5),
-        ("4_Deep_Binary_Tree(r=2,h=8)", 2, 8),
-        ("5_Complex_Hierarchy(r=4,h=4)", 4, 4),
-    ]
-    for name, r, h in configs:
-        G = nx.balanced_tree(r=r, h=h)
-        t_nodes = [f"Doc node {i} at depth {nx.shortest_path_length(G, 0, i)} branch {i % (r+1)}" for i in G.nodes()]
-        t_edges = list(G.edges())
-        datasets[name] = (t_nodes, t_edges)
+    cross_edges = []
+    for src, imps in pending_imports:
+        for m in imps:
+            if m in stem_to_id and stem_to_id[m] != src:
+                cross_edges.append((src, stem_to_id[m]))
 
-    return datasets
+    return nodes, tree_edges, cross_edges
 
-
-# 3. ОЦЕНКА С ИСКЛЮЧЕНИЕМ LEAKAGE И СТАТИСТИЧЕСКИМ ТЕСТОМ
-def evaluate_split(raw_embs, train_edges, test_edges, dim=8, mode="poincare", seed=42, epochs=220):
+def evaluate_split(raw_embs, train_edges, test_edges, dim=8, mode="poincare", seed=42, epochs=220, top_k=3):
     torch.manual_seed(seed)
     np.random.seed(seed)
-    in_dim = raw_embs.shape[1]
-    num_nodes = len(raw_embs)
+    in_dim, num_nodes = raw_embs.shape[1], len(raw_embs)
 
-    # Ground Truth: только скрытые тестовые рёбра (без утечки обучающих!)
     test_adj = {}
     for u, v in test_edges:
         test_adj.setdefault(u, set()).add(v)
         test_adj.setdefault(v, set()).add(u)
 
-    # Candidate Set при поиске: исключаем сам узел и его уже известные обучающие рёбра,
-    # чтобы проверить честное предсказание НОВЫХ связей (Zero-leakage evaluation)
     train_adj = {i: {i} for i in range(num_nodes)}
     for u, v in train_edges:
         train_adj[u].add(v)
@@ -158,81 +162,58 @@ def evaluate_split(raw_embs, train_edges, test_edges, dim=8, mode="poincare", se
 
     recalls = []
     for node_id, true_neighbors in test_adj.items():
-        # Маскируем обучающие рёбра, чтобы оценивать строго предсказание скрытых тестовых связей
         d_row = dist_mat[node_id].copy()
         for known in train_adj[node_id]:
             d_row[known] = np.inf
-        top_pred = set(np.argsort(d_row)[:3])
-        recalls.append(len(true_neighbors & top_pred) / min(3, len(true_neighbors)))
+        top_pred = set(np.argsort(d_row)[:top_k])
+        recalls.append(len(true_neighbors & top_pred) / min(top_k, len(true_neighbors)))
 
     return float(np.mean(recalls))
 
-
-# 4. ЗАМЕР РЕАЛЬНОЙ ПАМЯТИ И LATENCY НА 10K И 100K ДОКУМЕНТОВ
-def benchmark_scale_and_memory():
-    print("\n=== ЭКСПЕРИМЕНТ 3: РЕАЛЬНАЯ ПАМЯТЬ И LATENCY (10,000 и 100,000 узлов) ===")
-    manifold = geoopt.PoincareBall(c=1.0)
-    for n_docs in [10_000, 100_000]:
-        tracemalloc.start()
-        raw_vecs = torch.randn(n_docs, 384)
-        q_raw = torch.randn(1, 384)
-        raw_mem_mb = raw_vecs.element_size() * raw_vecs.nelement() / (1024 ** 2)
-
-        hyp_vecs = manifold.expmap0(torch.randn(n_docs, 8) * 0.2)
-        q_hyp = manifold.expmap0(torch.randn(1, 8) * 0.2)
-        hyp_mem_mb = hyp_vecs.element_size() * hyp_vecs.nelement() / (1024 ** 2)
-        _, peak_py_mb = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
-
-        # Замер времени поиска (усреднение по 50 запросам)
-        t0 = time.perf_counter()
-        for _ in range(50):
-            _ = torch.topk(torch.norm(raw_vecs - q_raw, dim=1), k=5, largest=False)
-        lat_384 = (time.perf_counter() - t0) / 50 * 1000
-
-        t0 = time.perf_counter()
-        for _ in range(50):
-            _ = torch.topk(manifold.dist(q_hyp, hyp_vecs), k=5, largest=False)
-        lat_8 = (time.perf_counter() - t0) / 50 * 1000
-
-        print(
-            f"N = {n_docs:<7} | RAM: {raw_mem_mb:>6.1f} МБ -> {hyp_mem_mb:>4.1f} МБ | "
-            f"Latency 384D: {lat_384:>6.2f} мс | Latency Poincaré 8D: {lat_8:>6.2f} мс"
-        )
-
-
 if __name__ == "__main__":
-    encoder = SentenceTransformer("all-MiniLM-L6-v2")
-    datasets = get_datasets()
-    seeds = [42, 100, 2026, 7, 99, 11, 22, 33, 44, 55]  # 10 независимых запусков
+    with tempfile.TemporaryDirectory() as tmp:
+        geoopt_path = ensure_public_geoopt(Path(tmp))
+        code_nodes, tree_edges, cross_edges = load_code_graph(geoopt_path)
 
-    print("=== ВНЕШНЯЯ ВАЛИДАЦИЯ НА 5 ДАТАСЕТАХ (10 seeds, Zero-Leakage Test Recall@3, D=8) ===")
-    print(f"{'Датасет':<30} | {'Узлов':<6} | {'PCA (8D)':<15} | {'Euc MLP (8D)':<15} | {'Poincaré (8D)':<15} | {'p-value (Wilcoxon)'}")
-    print("-" * 112)
+        encoder = SentenceTransformer("all-MiniLM-L6-v2")
+        seeds = [42, 100, 2026, 7, 99, 11, 22, 33, 44, 55]
 
-    for ds_name, (nodes, edges) in datasets.items():
-        raw_embs = encoder.encode(nodes, convert_to_tensor=True).clone().detach()
-        pca_res, euc_res, hyp_res = [], [], []
-
-        for s in seeds:
+        # 1. Тест на кросс-папочные зависимости (Recall@50 для реранкинга!)
+        print(f"\n=== НОВЫЙ ТЕСТ v0.2.0: КРОСС-ПАПОЧНЫЕ ИМПОРТЫ AST ({len(cross_edges)} связей) ===")
+        all_graph_edges = tree_edges + cross_edges
+        raw_code = encoder.encode(code_nodes, convert_to_tensor=True).clone().detach()
+        r50_scores = []
+        for s in seeds[:5]:
             rng = np.random.default_rng(s)
-            perm = rng.permutation(len(edges))
-            split = int(0.8 * len(edges))
-            tr_e = [edges[i] for i in perm[:split]]
-            te_e = [edges[i] for i in perm[split:]]
+            perm = rng.permutation(len(all_graph_edges))
+            split = int(0.8 * len(all_graph_edges))
+            tr_e = [all_graph_edges[i] for i in perm[:split]]
+            te_e = [all_graph_edges[i] for i in perm[split:]]
+            r50_scores.append(evaluate_split(raw_code, tr_e, te_e, dim=8, mode="poincare", seed=s, top_k=50))
+        print(f"Попадание скрытых связей в Топ-50 кандидатов (8D Poincaré Recall@50): {np.mean(r50_scores)*100:.1f}% ± {np.std(r50_scores)*100:.1f}%")
 
-            pca_res.append(evaluate_split(raw_embs, tr_e, te_e, dim=8, mode="pca", seed=s))
-            euc_res.append(evaluate_split(raw_embs, tr_e, te_e, dim=8, mode="euc_mlp", seed=s))
-            hyp_res.append(evaluate_split(raw_embs, tr_e, te_e, dim=8, mode="poincare", seed=s))
+        # 2. Основная таблица по 5 датасетам (Recall@3)
+        datasets = {
+            "1_Real_Code_AST": (code_nodes, tree_edges),
+            "2_Shallow_Wide_Tree(r=5,h=3)": ([f"Node {i}" for i in range(156)], list(nx.balanced_tree(5, 3).edges())),
+            "3_Balanced_Tree(r=3,h=5)": ([f"Node {i}" for i in range(364)], list(nx.balanced_tree(3, 5).edges())),
+            "4_Deep_Binary_Tree(r=2,h=8)": ([f"Node {i}" for i in range(511)], list(nx.balanced_tree(2, 8).edges())),
+            "5_Complex_Hierarchy(r=4,h=4)": ([f"Node {i}" for i in range(341)], list(nx.balanced_tree(4, 4).edges())),
+        }
 
-        # Парный непараметрический критерий Уилкоксона (Poincaré vs Supervised Euclidean MLP)
-        _, p_val = wilcoxon(hyp_res, euc_res)
-        print(
-            f"{ds_name:<30} | {len(nodes):<6} | "
-            f"{np.mean(pca_res):.3f}±{np.std(pca_res):.3f}   | "
-            f"{np.mean(euc_res):.3f}±{np.std(euc_res):.3f}   | "
-            f"{np.mean(hyp_res):.3f}±{np.std(hyp_res):.3f}   | "
-            f"p = {p_val:.4f}"
-        )
+        print("\n=== ВНЕШНЯЯ ВАЛИДАЦИЯ НА 5 ДАТАСЕТАХ (10 seeds, Zero-Leakage Test Recall@3, D=8) ===")
+        for ds_name, (nodes, edges) in datasets.items():
+            raw_embs = encoder.encode(nodes, convert_to_tensor=True).clone().detach()
+            pca_res, euc_res, hyp_res = [], [], []
+            for s in seeds:
+                rng = np.random.default_rng(s)
+                perm = rng.permutation(len(edges))
+                split = int(0.8 * len(edges))
+                tr_e = [edges[i] for i in perm[:split]]
+                te_e = [edges[i] for i in perm[split:]]
+                pca_res.append(evaluate_split(raw_embs, tr_e, te_e, dim=8, mode="pca", seed=s))
+                euc_res.append(evaluate_split(raw_embs, tr_e, te_e, dim=8, mode="euc_mlp", seed=s))
+                hyp_res.append(evaluate_split(raw_embs, tr_e, te_e, dim=8, mode="poincare", seed=s))
 
-    benchmark_scale_and_memory()
+            _, p_val = wilcoxon(hyp_res, euc_res)
+            print(f"{ds_name:<30} | PCA: {np.mean(pca_res):.3f} | Euc MLP: {np.mean(euc_res):.3f} | Poincaré: {np.mean(hyp_res):.3f}±{np.std(hyp_res):.3f} | p={p_val:.4f}")
